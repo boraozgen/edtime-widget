@@ -57,6 +57,8 @@
             </StackPanel>
         </Grid>
 
+        <CheckBox x:Name="PauseOverlayBox" Content="Während der Pause den Bildschirm abdunkeln" Margin="0,0,0,8" />
+        <CheckBox x:Name="WorkStartReminderBox" Content="Nach der Windows-Anmeldung an den Arbeitsbeginn erinnern" Margin="0,0,0,8" />
         <CheckBox x:Name="AutostartBox" Content="Beim Windows-Start öffnen" Margin="0,0,0,8" />
 
         <TextBlock x:Name="ErrorText" Foreground="{DynamicResource ErrorFg}" TextWrapping="Wrap" Visibility="Collapsed" Margin="0,4,0,0" />

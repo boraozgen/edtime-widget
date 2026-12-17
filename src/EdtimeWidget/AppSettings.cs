@@ -26,6 +26,12 @@ public sealed class AppSettings
     /// <summary>Extra horizontal shift of the pill (pixels, positive = further left).</summary>
     public int OffsetX { get; set; }
 
+    /// <summary>Dims all screens with a full-screen overlay while on a break.</summary>
+    public bool PauseOverlay { get; set; } = true;
+
+    /// <summary>After logging in to or unlocking Windows, dims all screens when work hasn't been started today.</summary>
+    public bool WorkStartReminder { get; set; } = true;
+
     private static readonly string Dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "EdtimeWidget");
     private static readonly string FilePath = Path.Combine(Dir, "settings.json");
 

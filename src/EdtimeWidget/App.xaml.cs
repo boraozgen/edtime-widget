@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Threading;
 using System.Windows;
 using System.Windows.Threading;
@@ -21,6 +22,10 @@ public partial class App : Application
     private TaskbarPill? _pill;
     private DispatcherTimer? _placement;
     private bool _settingsOpen;
+    private readonly List<StampOverlay> _overlays = new();
+    private bool _breakOverlayDismissed;
+    private DateTimeOffset? _reminderArmedAt;
+    private bool _reminderActive;
 
     protected override void OnStartup(StartupEventArgs e)
     {
@@ -44,6 +49,7 @@ public partial class App : Application
         Theme.Apply();
         SystemEvents.UserPreferenceChanged += OnUserPreferenceChanged;
         SystemEvents.DisplaySettingsChanged += OnDisplaySettingsChanged;
+        SystemEvents.SessionSwitch += OnSessionSwitch;
 
         _settings = AppSettings.Load();
         _client = new EdtimeClient(CredentialStore.LoadSession(), CredentialStore.LoadLogin, CredentialStore.SaveSession);
@@ -55,6 +61,8 @@ public partial class App : Application
         _tray = new TrayIcon(OpenFromTray, () => _ = _service.RefreshAsync(), OpenSettings, Shutdown);
         ApplyDisplayMode();
 
+        // The app starts with Windows, so its start counts as a login for the work-start reminder.
+        _reminderArmedAt = DateTimeOffset.Now;
         _service.Changed += Render;
         Render();
 
@@ -125,6 +133,64 @@ public partial class App : Application
         _pill?.Update(glyph, time, color, tooltip, dim: _service.Error is not null);
         _tray.Update(glyph, color, tooltip);
         if (_flyout.IsVisible) _flyout.Render();
+        UpdateOverlay();
+    }
+
+    /// <summary>
+    /// Shows a full-screen overlay on every screen while on a break, or after logging in to Windows when work
+    /// hasn't been started today. Each can be turned off in the settings or dismissed.
+    /// </summary>
+    private void UpdateOverlay()
+    {
+        var s = _service.Current;
+        var onBreak = s?.IsOnBreak == true;
+        if (!onBreak) _breakOverlayDismissed = false;
+
+        // Decide on the first status read after a login or unlock, so a stale status doesn't trigger it.
+        if (_reminderArmedAt is { } armed && s is not null && _service.LastSuccess >= armed)
+        {
+            _reminderArmedAt = null;
+            _reminderActive = s.State == WorkState.Off && s.WorkedAt(DateTimeOffset.Now) == TimeSpan.Zero;
+        }
+        if (s is not null && s.State != WorkState.Off) _reminderActive = false;
+
+        OverlayKind? kind =
+            onBreak && _settings.PauseOverlay && !_breakOverlayDismissed ? OverlayKind.Break
+            : _reminderActive && _settings.WorkStartReminder ? OverlayKind.StartWork
+            : null;
+
+        // The settings window is not topmost and would end up behind the overlay.
+        if (kind is null || _settingsOpen || (_overlays.Count > 0 && _overlays[0].Kind != kind))
+            CloseOverlays();
+        if (kind is null || _settingsOpen) return;
+
+        if (_overlays.Count == 0)
+        {
+            foreach (var screen in System.Windows.Forms.Screen.AllScreens)
+            {
+                var overlay = new StampOverlay(kind.Value, screen.Bounds);
+                overlay.ActionRequested += kind == OverlayKind.Break
+                    ? () => _ = _service.PerformAsync(c => c.EndBreakAsync())
+                    : () => _ = _service.PerformAsync(c => c.StartWorkAsync());
+                overlay.DismissRequested += () =>
+                {
+                    if (overlay.Kind == OverlayKind.Break) _breakOverlayDismissed = true;
+                    else _reminderActive = false;
+                    CloseOverlays();
+                };
+                overlay.Render(_service);
+                overlay.Show();
+                _overlays.Add(overlay);
+            }
+            _overlays[0].Activate();
+        }
+        foreach (var overlay in _overlays) overlay.Render(_service);
+    }
+
+    private void CloseOverlays()
+    {
+        foreach (var overlay in _overlays) overlay.Close();
+        _overlays.Clear();
     }
 
     private void OpenFromTray(System.Drawing.Point click) =>
@@ -147,6 +213,7 @@ public partial class App : Application
     {
         if (_settingsOpen) return;
         _settingsOpen = true;
+        CloseOverlays();
         try
         {
             var window = new SettingsWindow(_settings);
@@ -169,12 +236,29 @@ public partial class App : Application
         if (e.Category == UserPreferenceCategory.General) Dispatcher.Invoke(Theme.Apply);
     }
 
-    private void OnDisplaySettingsChanged(object? sender, EventArgs e) => Dispatcher.Invoke(() => _pill?.Reposition());
+    private void OnDisplaySettingsChanged(object? sender, EventArgs e) => Dispatcher.Invoke(() =>
+    {
+        _pill?.Reposition();
+        // Screens were added, removed or resized: rebuild the overlays for the new layout.
+        CloseOverlays();
+        UpdateOverlay();
+    });
+
+    private void OnSessionSwitch(object sender, SessionSwitchEventArgs e)
+    {
+        if (e.Reason is not (SessionSwitchReason.SessionLogon or SessionSwitchReason.SessionUnlock)) return;
+        Dispatcher.Invoke(() =>
+        {
+            _reminderArmedAt = DateTimeOffset.Now;
+            _ = _service.RefreshAsync();
+        });
+    }
 
     protected override void OnExit(ExitEventArgs e)
     {
         SystemEvents.UserPreferenceChanged -= OnUserPreferenceChanged;
         SystemEvents.DisplaySettingsChanged -= OnDisplaySettingsChanged;
+        SystemEvents.SessionSwitch -= OnSessionSwitch;
         _tray?.Dispose();
         _client?.Dispose();
         _mutex?.Dispose();

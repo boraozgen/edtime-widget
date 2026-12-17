@@ -25,6 +25,8 @@ public partial class SettingsWindow : Window
         PollBox.Text = settings.PollSeconds.ToString();
         OffsetBox.Text = settings.OffsetX.ToString();
         (settings.Display == DisplayMode.Taskbar ? TaskbarModeBox : TrayModeBox).IsChecked = true;
+        PauseOverlayBox.IsChecked = settings.PauseOverlay;
+        WorkStartReminderBox.IsChecked = settings.WorkStartReminder;
         AutostartBox.IsChecked = AppSettings.Autostart;
 
         Loaded += (_, _) => (UserBox.Text.Length == 0 ? (UIElement)UserBox : PasswordBox).Focus();
@@ -61,6 +63,8 @@ public partial class SettingsWindow : Window
         _settings.PollSeconds = poll;
         _settings.Display = TaskbarModeBox.IsChecked == true ? DisplayMode.Taskbar : DisplayMode.Tray;
         _settings.OffsetX = offset;
+        _settings.PauseOverlay = PauseOverlayBox.IsChecked == true;
+        _settings.WorkStartReminder = WorkStartReminderBox.IsChecked == true;
         _settings.Save();
         AppSettings.Autostart = AutostartBox.IsChecked == true;
 
